@@ -1,3 +1,4 @@
+# Upstream & legacy local paths
 example/config.yml
 example/main
 example/XrayR
@@ -8,13 +9,64 @@ example/error.log
 api/chooseparser.go.bak
 app/Inboundbuilder/.lego/
 app/legocmd/.lego/
-.vscode/launch.json
 example/.lego
 example/cert
-./vscode
-output/*
-.idea/*
+output/
 new.sh
 quick_update.sh
+
+# AI agent instructions & local tool state (do not push to public repo)
 CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+GEMINI.local.md
 AGENTS.md
+AGENTS.local.md
+.claude/
+.gemini/
+.codex/
+.cursor/
+.cursorrules
+.windsurf/
+.agent/
+.agents/
+.kiro/
+.trae/
+
+# IDE & editor engineering files
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Build outputs & release archives
+build_assets/
+dist/
+/v2node
+v2node-*.zip
+v2node-*.zip.dgst
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local configs, secrets, certificates, and runtime logs
+config.json
+config.yml
+config.yaml
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.cer
+*.log
+*.pid

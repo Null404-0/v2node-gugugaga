@@ -196,14 +196,22 @@ install_base() {
     fi
 }
 
+alpine_clean_crashed() {
+    local rc
+    rc-service v2node status >/dev/null 2>&1
+    rc=$?
+    if [[ $rc -eq 32 || $rc -eq 64 ]]; then
+        rc-service v2node zap >/dev/null 2>&1 || true
+    fi
+}
+
 # 0: running, 1: not running, 2: not installed
 check_status() {
     if [[ ! -f /usr/local/v2node/v2node ]]; then
         return 2
     fi
     if [[ x"${release}" == x"alpine" ]]; then
-        temp=$(service v2node status | awk '{print $3}')
-        if [[ x"${temp}" == x"started" ]]; then
+        if rc-service v2node status >/dev/null 2>&1; then
             return 0
         else
             return 1
@@ -241,9 +249,11 @@ generate_v2node_config() {
     ]
 }
 EOF
+        chmod 600 /etc/v2node/config.json
         echo -e "${green}V2node 配置文件生成完成,正在重新启动服务${plain}"
         if [[ x"${release}" == x"alpine" ]]; then
-            service v2node restart
+            alpine_clean_crashed
+            rc-service v2node restart
         else
             systemctl restart v2node
         fi
@@ -284,35 +294,50 @@ install_v2node() (
     fi
     curl -fsSL --retry 2 -o "$staging/v2node.sh" https://raw.githubusercontent.com/Null404-0/v2node-gugugaga/main/script/v2node.sh || exit 1
     chmod +x "$staging/package/v2node" "$staging/v2node.sh" || exit 1
+    if [[ x"${release}" == x"alpine" && -x /etc/init.d/v2node ]]; then
+        rc-service v2node stop >/dev/null 2>&1 || true
+        alpine_clean_crashed
+    fi
     mv -f "$staging/package/"* . || exit 1
     mv -f "$staging/v2node.sh" /usr/bin/v2node || exit 1
     cp geoip.dat geosite.dat /etc/v2node/ || exit 1
     if [[ x"${release}" == x"alpine" ]]; then
-        rm /etc/init.d/v2node -f
-        cat <<EOF > /etc/init.d/v2node
+        rm -f /etc/init.d/v2node /run/v2node.pid
+        cat <<'EOF' > /etc/init.d/v2node
 #!/sbin/openrc-run
 
 name="v2node"
 description="v2node"
 
+supervisor="supervise-daemon"
 command="/usr/local/v2node/v2node"
 command_args="server"
 command_user="root"
+directory="/usr/local/v2node"
+pidfile="/run/supervise-v2node.pid"
 
-pidfile="/run/v2node.pid"
-command_background="yes"
+# 开机网络/DNS/时钟未就绪或运行时异常退出时，每 10 秒自动拉起，不设上限（对齐 systemd Restart=always）
+respawn_delay=10
+respawn_max=0
 
 # Alpine/OpenRC 没有 journald，这里把标准输出/错误落盘，方便 v2node log 查看日志
 output_log="/var/log/v2node.log"
 error_log="/var/log/v2node.log"
 
 depend() {
-        need net
+        need localmount
+        # 使用软依赖避免 LXC/OpenVZ 等无 networking 服务的 Alpine 容器被 need net 阻塞拒启
+        use net dns logger
+        after net firewall chronyd ntpd openntpd
 }
 
 start_pre() {
-        # 每次启动清空日志，保证只保留当前会话(本次运行)的日志
+        # 尽量提高文件描述符上限，同时兼容低硬限制容器环境
+        ulimit -n 999999 2>/dev/null || ulimit -n 65535 2>/dev/null || true
+        mkdir -p /var/log
+        # 每次服务启动清空日志，保证只保留本次服务会话的日志（supervise-daemon 自动重拉不会触发 start_pre，方便保留排障日志）
         : > /var/log/v2node.log
+        chmod 600 /var/log/v2node.log 2>/dev/null || true
 }
 EOF
         chmod +x /etc/init.d/v2node
@@ -338,8 +363,8 @@ command -v logrotate >/dev/null 2>&1 || exit 0
 logrotate /etc/logrotate.d/v2node 2>/dev/null
 PERIODIC_EOF
         chmod +x /etc/periodic/15min/v2node-logrotate
-        rc-update add crond default >/dev/null 2>&1
-        rc-service crond start >/dev/null 2>&1
+        rc-update add crond default >/dev/null 2>&1 || true
+        rc-service crond start >/dev/null 2>&1 || true
 
         echo -e "${green}v2node ${last_version}${plain} 安装完成，已设置开机自启"
     else
@@ -386,7 +411,8 @@ EOF
         fi
     else
         if [[ x"${release}" == x"alpine" ]]; then
-            service v2node restart
+            alpine_clean_crashed
+            rc-service v2node restart
         else
             systemctl start v2node
         fi
@@ -420,7 +446,6 @@ EOF
     echo "v2node uninstall    - 卸载 v2node"
     echo "v2node version      - 查看 v2node 版本"
     echo "------------------------------------------"
-    curl -fsS --max-time 10 "https://api.v-50.me/counter" || true
 
     if [[ $first_install == true ]]; then
         read -rp "检测到你为第一次安装 v2node，是否自动生成 /etc/v2node/config.json？(y/n): " if_generate

@@ -157,6 +157,15 @@ config() {
     esac
 }
 
+alpine_clean_crashed() {
+    local rc
+    rc-service v2node status >/dev/null 2>&1
+    rc=$?
+    if [[ $rc -eq 32 || $rc -eq 64 ]]; then
+        rc-service v2node zap >/dev/null 2>&1 || true
+    fi
+}
+
 uninstall() {
     confirm "确定要卸载 v2node 吗?" "n"
     if [[ $? != 0 ]]; then
@@ -166,9 +175,11 @@ uninstall() {
         return 0
     fi
     if [[ x"${release}" == x"alpine" ]]; then
-        service v2node stop
-        rc-update del v2node
-        rm /etc/init.d/v2node -f
+        rc-service v2node stop >/dev/null 2>&1 || true
+        alpine_clean_crashed
+        rc-update del v2node default >/dev/null 2>&1 || true
+        rc-update del v2node >/dev/null 2>&1 || true
+        rm -f /etc/init.d/v2node /etc/logrotate.d/v2node /etc/periodic/15min/v2node-logrotate /var/log/v2node.log /var/log/v2node.log.* /run/v2node.pid /run/supervise-v2node.pid
     else
         systemctl stop v2node
         systemctl disable v2node
@@ -195,7 +206,8 @@ start() {
         echo -e "${green}v2node已运行，无需再次启动，如需重启请选择重启${plain}"
     else
         if [[ x"${release}" == x"alpine" ]]; then
-            service v2node start
+            alpine_clean_crashed
+            rc-service v2node start
         else
             systemctl start v2node
         fi
@@ -215,7 +227,8 @@ start() {
 
 stop() {
     if [[ x"${release}" == x"alpine" ]]; then
-        service v2node stop
+        rc-service v2node stop
+        alpine_clean_crashed
     else
         systemctl stop v2node
     fi
@@ -234,7 +247,8 @@ stop() {
 
 restart() {
     if [[ x"${release}" == x"alpine" ]]; then
-        service v2node restart
+        alpine_clean_crashed
+        rc-service v2node restart
     else
         systemctl restart v2node
     fi
@@ -252,7 +266,7 @@ restart() {
 
 status() {
     if [[ x"${release}" == x"alpine" ]]; then
-        service v2node status
+        rc-service v2node status
     else
         systemctl status v2node --no-pager -l
     fi
@@ -263,7 +277,7 @@ status() {
 
 enable() {
     if [[ x"${release}" == x"alpine" ]]; then
-        rc-update add v2node
+        rc-update add v2node default
     else
         systemctl enable v2node
     fi
@@ -280,7 +294,7 @@ enable() {
 
 disable() {
     if [[ x"${release}" == x"alpine" ]]; then
-        rc-update del v2node
+        rc-update del v2node default
     else
         systemctl disable v2node
     fi
@@ -334,8 +348,7 @@ check_status() {
         return 2
     fi
     if [[ x"${release}" == x"alpine" ]]; then
-        temp=$(service v2node status | awk '{print $3}')
-        if [[ x"${temp}" == x"started" ]]; then
+        if rc-service v2node status >/dev/null 2>&1; then
             return 0
         else
             return 1
@@ -352,11 +365,10 @@ check_status() {
 
 check_enabled() {
     if [[ x"${release}" == x"alpine" ]]; then
-        temp=$(rc-update show | grep v2node)
-        if [[ x"${temp}" == x"" ]]; then
-            return 1
-        else
+        if rc-update show default 2>/dev/null | grep -qw v2node; then
             return 0
+        else
+            return 1
         fi
     else
         temp=$(systemctl is-enabled v2node)
@@ -453,16 +465,17 @@ generate_v2node_config() {
     ]
 }
 EOF
+        chmod 600 /etc/v2node/config.json
         echo -e "${green}V2node 配置文件生成完成,正在重新启动服务${plain}"
         if [[ x"${release}" == x"alpine" ]]; then
-            service v2node restart
+            alpine_clean_crashed
+            rc-service v2node restart
         else
             systemctl restart v2node
         fi
         sleep 2
-        check_status
         echo -e ""
-        if [[ $? == 0 ]]; then
+        if check_status; then
             echo -e "${green}v2node 重启成功${plain}"
         else
             echo -e "${red}v2node 可能启动失败，请使用 v2node log 查看日志信息${plain}"
